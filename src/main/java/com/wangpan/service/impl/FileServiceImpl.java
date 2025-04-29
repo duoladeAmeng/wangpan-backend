@@ -541,7 +541,7 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
 
                 String hdfsCoverPath = "/user_files/" + month + "/" + currentUserFolderName + Constants.IMAGE_PNG_SUFFIX;
                 hadoopTemplate.uploadFile(coverLocalPath, hdfsCoverPath);
-                cover = hdfsCoverPath;
+                cover = month + "/" + currentUserFolderName + Constants.IMAGE_PNG_SUFFIX;
 
                 // 删除本地封面文件
                 new java.io.File(coverLocalPath).delete();
@@ -561,7 +561,7 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
 
                 String hdfsCoverPath = "/user_files/" + month + "/" + realFileName.replace(".", "_.");
                 hadoopTemplate.uploadFile(coverLocalPath, hdfsCoverPath);
-                cover = hdfsCoverPath;
+                cover = month + "/" + realFileName.replace(".", "_.");
 
                 // 删除本地封面文件
                 new java.io.File(coverLocalPath).delete();
