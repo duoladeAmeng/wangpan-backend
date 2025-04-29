@@ -1,0 +1,75 @@
+# 应用服务 WEB 访问端口
+server:
+  port: 7090
+  servlet:
+    context-path: /api
+    session:
+      timeout: PT60M # session过期时间 60M 一个小时
+mybatis:
+  mapper-locations: classpath:mapper/*.xml # 指定 Mapper XML 文件的位置
+  type-aliases-package: com.wangpan.entity # 指定实体类包路径
+  configuration:
+    map-underscore-to-camel-case: true # 开启下划线转驼峰
+# 处理favicon
+spring:
+  mvc:
+    favicon:
+      enable: false
+    throw-exception-if-no-handler-found: true
+  web:
+    resources:
+      add-mappings: false
+  servlet:
+    multipart:
+      max-file-size: 15MB
+      max-request-size: 15MB
+
+  # 数据库配置
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3306/my-wangpan?serverTimezone=GMT%2B8&useUnicode=true&characterEncoding=utf8&autoReconnect=true&allowMultiQueries=true
+    username: root
+    password: 1234
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      pool-name: HikariCPDatasource
+      minimum-idle: 5
+      idle-timeout: 180000
+      maximum-pool-size: 10
+      auto-commit: true
+      max-lifetime: 1800000
+      connection-timeout: 30000
+      connection-test-query: SELECT 1
+
+  # 发送邮件配置相关
+  mail:
+    host: smtp.qq.com
+    port: 465
+    username: 1107128204@qq.com
+    password: kkakyotwvklphgdg
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          socketFactory:
+            class: javax.net.ssl.SSLSocketFactory
+        debug: true
+
+# 项目目录
+project:
+  folder: D:\\CODEDIR\\java-workspace\\my-wangpan
+
+# 日志级别配置
+log:
+  root:
+    level: debug
+
+# 超级管理员id
+admin:
+  emails: test@qq.com
+
+# 是否是开发环境
+dev: false
+
+hadoop:
+  nameNode: hdfs://192.168.88.100:8020
+  namespace: /mydir
