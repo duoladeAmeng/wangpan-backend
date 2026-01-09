@@ -1,6 +1,7 @@
 package com.wangpan;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.wangpan.entity.dto.CheckCode;
 import com.wangpan.entity.pojo.File;
 import com.wangpan.entity.pojo.User;
@@ -28,16 +29,20 @@ public class T1 {
     private FileService fileService;
     @Test
     public void test1(){
-//        User user = new User();
-//        user.setEmail("wangpan@gmail.com");
-//        userService.save(user);
-        LambdaQueryWrapper<File> wp = new LambdaQueryWrapper<>();
-        wp.eq(File::getUserId, 1);
-        List<File> list = fileService.list(wp);
-        for (File file : list) {
-            System.out.println(file.getCreateTime());
-            System.out.println(file.getLastUpdateTime());
+        LambdaQueryWrapper<User> wp = new LambdaQueryWrapper<>();
+        List<User> list = userService.list(wp);
+        LambdaUpdateWrapper<User> updateWrapper = new LambdaUpdateWrapper<>();
+        for (User user : list) {
+            Long userId = user.getUserId();
+            System.out.println(userId);
+            Long useSpace = fileService.getUseSpace(String.valueOf(userId));
+            updateWrapper.eq(User::getUserId, user.getUserId());
+            updateWrapper.set(User::getUseSpace, useSpace);
+            userService.update(updateWrapper);
+            updateWrapper.clear();
         }
+
+
 
     }
 

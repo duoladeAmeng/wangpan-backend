@@ -6,19 +6,35 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.wangpan.constants.ResponseCodeEnum;
 import com.wangpan.constants.ShareValidTypeEnums;
 import com.wangpan.entity.dto.SessionShareDto;
+import com.wangpan.entity.pojo.File;
 import com.wangpan.entity.pojo.FileShare;
 import com.wangpan.exception.BusinessException;
+import com.wangpan.service.FileService;
 import com.wangpan.service.FileShareService;
 import com.wangpan.mapper.FileShareMapper;
 import com.wangpan.utils.DateUtil;
+import com.wangpan.utils.FileUtil;
 import com.wangpan.utils.StringUtil;
 import org.springframework.stereotype.Service;
 
+import javax.annotation.Resource;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 public class FileShareServiceImpl extends ServiceImpl<FileShareMapper, FileShare>
     implements FileShareService{
+
+    @Resource
+    private FileService fileService;
+
+    public FileShareServiceImpl(FileService fileService) {
+        this.fileService = fileService;
+    }
 
     @Override
     public void saveShare(FileShare share) {
@@ -59,6 +75,10 @@ public class FileShareServiceImpl extends ServiceImpl<FileShareMapper, FileShare
         shareSessionDto.setExpireTime(share.getExpireTime());
         return shareSessionDto;
     }
+
+
+
+
 }
 
 

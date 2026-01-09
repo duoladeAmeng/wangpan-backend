@@ -11,6 +11,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.PostConstruct;
+import java.io.File;
 import java.io.IOException;
 
 
@@ -27,6 +28,10 @@ public class HadoopTemplate {
 
     @Value("${hadoop.namespace:/}")
     private String nameSpace;
+
+    public FileSystem getFileSystem() {
+        return fileSystem;
+    }
 
     @PostConstruct
     public void init(){
@@ -47,6 +52,41 @@ public class HadoopTemplate {
 
     public void uploadFile(boolean del,String srcFile,String destPath){
         copyFileToHDFS(del,true,srcFile,destPath);
+    }
+
+
+    /**
+     * 递归上传本地目录的所有文件到HDFS
+     * @param localSrc 本地目录路径
+     * @param hdfsDest HDFS目标路径
+     */
+    public void uploadDirectory(String localSrc, String hdfsDest) throws IOException {
+        Path srcPath = new Path(localSrc);
+        Path dstPath = new Path(hdfsDest);
+
+        // 确保目标路径存在
+        if (!fileSystem.exists(dstPath)) {
+            fileSystem.mkdirs(dstPath);
+        }
+
+        // 获取本地文件列表
+        File localFile = new File(localSrc);
+        File[] files = localFile.listFiles();
+
+        if (files != null) {
+            for (File file : files) {
+                Path src = new Path(file.getPath());
+                Path dst = new Path(hdfsDest, file.getName());
+
+                if (file.isDirectory()) {
+                    // 递归上传子目录
+                    uploadDirectory(file.getPath(), dst.toString());
+                } else {
+                    // 上传文件
+                    fileSystem.copyFromLocalFile(false, true, src, dst);
+                }
+            }
+        }
     }
 
     public void delFile(String fileName){

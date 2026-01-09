@@ -9,12 +9,6 @@ import java.lang.annotation.*;
 @Documented
 @Mapping
 public @interface GlobalInterceptor {
-
-
 //校验登录
     boolean checkLogin() default true;
-
-//校验参数
-//    boolean checkParams() default false;
-
 }

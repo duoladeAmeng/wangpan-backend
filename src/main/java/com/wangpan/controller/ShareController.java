@@ -47,10 +47,13 @@ public class ShareController {
         Page<FileShare> page = fileShareService.page(new Page<>(pageNo, pageSize), wp);
         List<FileShare> records = page.getRecords();
         List<FileShareDto> fileShares = new ArrayList<>();
+//        System.out.println(records.size());
+//        System.out.println("--------------");
         for (FileShare fileShare : records) {
             LambdaQueryWrapper<File> wp1 = new LambdaQueryWrapper<>();
             wp1.eq(File::getFileId, fileShare.getFileId());
             File file = fileService.getOne(wp1);
+            if(file==null) continue;
             FileShareDto fileShareDto = new FileShareDto(fileShare,file.getFileName());
             fileShares.add(fileShareDto);
         }

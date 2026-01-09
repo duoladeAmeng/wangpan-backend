@@ -5,12 +5,14 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.wangpan.config.AppConfig;
+import com.wangpan.entity.dto.SysSettingsDto;
 import com.wangpan.entity.pojo.EmailCode;
 import com.wangpan.entity.pojo.User;
 import com.wangpan.exception.BusinessException;
 import com.wangpan.service.EmailCodeService;
 import com.wangpan.mapper.EmailCodeMapper;
 import com.wangpan.service.UserService;
+import com.wangpan.utils.RedisComponent;
 import com.wangpan.utils.StringUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,6 +45,8 @@ public class EmailCodeServiceImpl extends ServiceImpl<EmailCodeMapper, EmailCode
     @Resource
     private UserService userService;
 
+    @Resource
+    private RedisComponent redisComponent;
 
     @Override
     public void disableEmailCode(String email) {
@@ -63,10 +67,11 @@ public class EmailCodeServiceImpl extends ServiceImpl<EmailCodeMapper, EmailCode
             //邮件收件人 1或多个
             helper.setTo(toEmail);
 
+            SysSettingsDto sysSettingsDto = redisComponent.getSysSettingsDto();
             //邮件主题
-            helper.setSubject("邮箱验证码");
+            helper.setSubject(sysSettingsDto.getRegisterEmailTitle());
             //邮件内容
-            helper.setText(String.format( "你好，您的邮箱验证码是：%s，15分钟有效", code));
+            helper.setText(String.format( sysSettingsDto.getRegisterEmailContent(), code));
             //邮件发送时间
             helper.setSentDate(new Date());
             javaMailSender.send(message);

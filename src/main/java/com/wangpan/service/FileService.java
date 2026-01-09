@@ -7,6 +7,8 @@ import com.wangpan.entity.pojo.File;
 import com.baomidou.mybatisplus.extension.service.IService;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.List;
+
 /**
 * @author 86156
 * @description 针对表【file(文件信息)】的数据库操作Service
@@ -30,4 +32,10 @@ public interface FileService extends IService<File> {
 
     //放入回收站
     void removeFile2RecycleBatch(String userId, String[] fileIdArray);
+
+    public List<Integer> getFileCountForLast30Days();
+
+
+    //保存分享的文件到自己的网盘
+    void saveShare(String shareRootFilePid, String shareFileIds, String myFolderId, String shareUserId, String cureentUserId);
 }

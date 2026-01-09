@@ -1,6 +1,6 @@
 package com.wangpan.controller;
 
-import com.alibaba.fastjson.JSON;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.wangpan.annotation.GlobalInterceptor;
@@ -11,10 +11,12 @@ import com.wangpan.constants.UserStatusEnum;
 import com.wangpan.entity.dto.CheckCode;
 import com.wangpan.entity.dto.SessionWebUserDto;
 import com.wangpan.entity.dto.UserSpaceDto;
+import com.wangpan.entity.pojo.Admin;
 import com.wangpan.entity.pojo.EmailCode;
 import com.wangpan.entity.pojo.User;
 import com.wangpan.entity.vo.ResponseVO;
 import com.wangpan.exception.BusinessException;
+import com.wangpan.service.AdminService;
 import com.wangpan.service.EmailCodeService;
 import com.wangpan.service.FileService;
 import com.wangpan.service.UserService;
@@ -33,6 +35,7 @@ import javax.servlet.http.HttpSession;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -55,6 +58,9 @@ public class AccountController {
 
     @Resource
     private EmailCodeService emailCodeService;
+
+    @Resource
+    private AdminService adminService;
 
     @Resource
     private AppConfig appConfig;
@@ -90,7 +96,17 @@ public class AccountController {
         String isAdmin=params.get("isAdmin");
         if(isAdmin!=null&&isAdmin.equals("true")){
             System.out.println("管理员登录");
-            return ResponseVO.success(null);
+            LambdaQueryWrapper<Admin> wp = new LambdaQueryWrapper<>();
+            wp.eq(Admin::getAdminEmail,email);
+            Admin admin = adminService.getOne(wp);
+            if(admin==null){
+                return ResponseVO.fail(ResponseCodeEnum.CODE_300);
+            }
+            if(!admin.getAdminPassword().equals(password)){
+                return ResponseVO.fail(ResponseCodeEnum.CODE_301);
+            }else{
+                return ResponseVO.success(null);
+            }
         }
         else {
             System.out.println("不是管理员登录");
@@ -109,6 +125,9 @@ public class AccountController {
         //密码
         wp.eq(User::getPassword, password);
         User user = userService.getOne(wp);
+        Integer status = user.getStatus();
+        if(status!=null&&status==UserStatusEnum.DISABLE.getStatus())
+            return ResponseVO.fail(ResponseCodeEnum.CODE_306);
         if(user!=null){
             //把用户信息存到session里
             SessionWebUserDto sessionWebUserDto = new SessionWebUserDto(user);
@@ -118,6 +137,10 @@ public class AccountController {
             userSpaceDto.setUseSpace(fileService.getUseSpace(String.valueOf(user.getUserId())));
             userSpaceDto.setTotalSpace(user.getTotalSpace());
             redisComponent.saveUserSpaceUse(String.valueOf(user.getUserId()), userSpaceDto);
+            LambdaUpdateWrapper<User> updateWrapper = new LambdaUpdateWrapper<>();
+            updateWrapper.eq(User::getEmail, email);
+            updateWrapper.set(User::getLastLoginTime,new Date());
+            userService.update(updateWrapper);
             return ResponseVO.success(sessionWebUserDto);
         }
         return ResponseVO.fail(ResponseCodeEnum.CODE_301);
@@ -173,8 +196,9 @@ public class AccountController {
             user.setPassword(StringUtil.encodeByMD5(password));
             user.setNickName(nickName);
             user.setStatus(UserStatusEnum.ENABLE.getStatus());
-            user.setTotalSpace(Constants.userInitUseSpace * Constants.MB);
+            user.setTotalSpace(redisComponent.getSysSettingsDto().getUserInitUseSpace()*Constants.MB);
             user.setUseSpace(0L);
+            user.setJoinTime(new Date());
             userService.save(user);
             return ResponseVO.success(null);
     }

@@ -15,7 +15,7 @@ public class Constants {
     /**
      * 用户初始化空间大小
      **/
-    public static final Integer userInitUseSpace = 500;
+//    public static final Integer userInitUseSpace = 500;//单位是B
     public static final Long MB = 1024 * 1024L;
 
     //临时目录
@@ -42,5 +42,7 @@ public class Constants {
     public static final String REDIS_KEY_DOWNLOAD = "wangpan:download:";
     public static final String REDIS_KEY_USER_SPACE_USE = "wangpan:user:spaceuse:";
     public static final String REDIS_KEY_USER_FILE_TEMP_SIZE = "wangpan:user:file:temp:";
+    public static final String REDIS_KEY_SYS_SETTING = "wangpan:syssetting:";
+
 
 }

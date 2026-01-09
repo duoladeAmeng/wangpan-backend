@@ -72,4 +72,4 @@ dev: false
 
 hadoop:
   nameNode: hdfs://192.168.88.100:8020
-  namespace: /mydir
+  namespace: /mydir/

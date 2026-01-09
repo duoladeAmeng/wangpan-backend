@@ -1,6 +1,8 @@
+
 package com.wangpan.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.wangpan.config.AppConfig;
@@ -16,6 +18,8 @@ import com.wangpan.service.FileService;
 import com.wangpan.mapper.FileMapper;
 import com.wangpan.service.UserService;
 import com.wangpan.utils.*;
+import org.apache.commons.collections.ListUtils;
+import org.apache.commons.collections.Transformer;
 import org.apache.commons.io.FileUtils;
 import org.apache.tomcat.jni.FileInfo;
 import org.slf4j.Logger;
@@ -35,6 +39,9 @@ import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -46,6 +53,9 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
     private static final Logger logger = LoggerFactory.getLogger(FileServiceImpl.class);
 
     @Resource
+    private FileMapper fileMapper;
+
+    @Resource
     private HadoopTemplate hadoopTemplate;
     @Resource
     private AppConfig appConfig;
@@ -55,8 +65,7 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
     @Autowired
     private UserService userService;
 
-
-    //    不允许重名
+    // 不允许重名
     private void checkFileName(String filePid, String userId, String fileName, Integer folderType) {
         LambdaQueryWrapper<File> wp = new LambdaQueryWrapper<>();
         wp.eq(File::getFilePid, filePid);
@@ -86,13 +95,14 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
 
 
 // 更新使用的空间大小
-    private void updateUserSpace(SessionWebUserDto webUserDto, Long totalSize) {
-        boolean flag = userService.updateUserSpace(webUserDto.getUserId(), totalSize, null);
+    private void updateUserSpace(SessionWebUserDto webUserDto, Long fileSize) {
+        //fileSize是当前新添加的文件的大小
+        boolean flag = userService.updateUserSpace(webUserDto.getUserId(),fileSize);
         if (!flag) {
             throw new BusinessException(ResponseCodeEnum.CODE_904);
         }
         UserSpaceDto spaceDto = redisComponent.getUserSpaceUse(webUserDto.getUserId());
-        spaceDto.setUseSpace(spaceDto.getUseSpace() + totalSize);
+        spaceDto.setUseSpace(spaceDto.getUseSpace() + fileSize);
         redisComponent.saveUserSpaceUse(webUserDto.getUserId(), spaceDto);
     }
 
@@ -298,7 +308,7 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
             UserSpaceDto spaceDto = redisComponent.getUserSpaceUse(webUserDto.getUserId());
             System.out.println("userId"+webUserDto.getUserId()+"的总空间:"+spaceDto.getTotalSpace()+","+"已使用空间:"+spaceDto.getUseSpace());
 
-            //chunkIndex==0 第一个分片
+            //chunkIndex==0 第一个分片，判断是否需要秒传
             if (chunkIndex == 0) {
                 //找md5相同的，实现秒传
                 LambdaQueryWrapper<File> wp = new LambdaQueryWrapper<>();
@@ -329,21 +339,24 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
                     return resultDto;
                 }
             }
-            //暂存在临时目录 /temp
+            //暂存在临时目录: /temp
             String tempFolderName = appConfig.getProjectFolder() + Constants.FILE_FOLDER_TEMP;
-            //创建临时目录
+            //创建一个当前文件的临时目录:/userId+fileId
             String currentUserFolderName = webUserDto.getUserId() + fileId;
+            //当前文件的临时目录是:/temp/userId+fileId
             tempFileFolder = new java.io.File(tempFolderName + currentUserFolderName);
             if (!tempFileFolder.exists()) {
                 tempFileFolder.mkdirs();
             }
-            //判断磁盘空间
+            //判断空间
             Long currentTempSize = redisComponent.getFileTempSize(webUserDto.getUserId(), fileId);
             if (file.getSize() + currentTempSize + spaceDto.getUseSpace() > spaceDto.getTotalSpace()) {
                 throw new BusinessException(ResponseCodeEnum.CODE_904);
             }
 
+            //索引为chunkIndex的分片文件对应的文件:/temp/userId+fileId/chunkIndex
             java.io.File newFile = new java.io.File(tempFileFolder.getPath() + "/" + chunkIndex);
+            //将上传的分片文件内容转到临时目标文件 /temp/userId+fileId/chunkIndex 中
             file.transferTo(newFile);
             //保存临时大小
             redisComponent.saveFileTempSize(webUserDto.getUserId(), fileId, file.getSize());
@@ -353,13 +366,17 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
                 return resultDto;
             }
             //最后一个分片上传完成，记录数据库，异步合并分片
+            //月份
             String month = DateUtil.format(curDate, DateTimePatternEnum.YYYYMM.getPattern());
+            //文件后缀
             String fileSuffix = FileUtil.getFileSuffix(fileName);
-            //真实文件名
+            //真实文件名,指文件路径下实际的： /userId+fileId+.文件后缀
             String realFileName = currentUserFolderName + fileSuffix;
+            //文件类型
             FileTypeEnums fileTypeEnum = FileTypeEnums.getFileTypeBySuffix(fileSuffix);
-            //自动重命名
+            //自动重命名,这个名是数据库里存的filename
             fileName = autoRename(filePid, webUserDto.getUserId(), fileName);
+            //保存到数据库
             File fileInfo = new File();
             fileInfo.setFileId(fileId);
             fileInfo.setUserId(webUserDto.getUserId());
@@ -371,7 +388,7 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
             fileInfo.setLastUpdateTime(curDate);
             fileInfo.setFileCategory(fileTypeEnum.getCategory().getCategory());
             fileInfo.setFileType(fileTypeEnum.getType());
-            fileInfo.setStatus(FileStatusEnums.TRANSFER.getStatus());
+            fileInfo.setStatus(FileStatusEnums.TRANSFER.getStatus());//状态是转码中
             fileInfo.setFolderType(FileFolderTypeEnums.FILE.getType());
             fileInfo.setDelFlag(FileDelFlagEnums.USING.getFlag());
             save(fileInfo);
@@ -503,16 +520,17 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
                 return;
             }
 
-            // 2. 准备临时目录（本地）
+            // 2. 准备临时目录（本地）：
             String tempFolderName = appConfig.getProjectFolder() + Constants.FILE_FOLDER_TEMP;
             String currentUserFolderName = webUserDto.getUserId() + fileId;
+            //临时分片文件就保存在fileFolder: /temp/userId+fileId
             java.io.File fileFolder = new java.io.File(tempFolderName + currentUserFolderName);
 
             // 3. 获取文件信息
             String fileSuffix = FileUtil.getFileSuffix(fileInfo.getFileName());
             String month = DateUtil.format(fileInfo.getCreateTime(), DateTimePatternEnum.YYYYMM.getPattern());
 
-            // 4. 准备本地目标目录（用于合并文件）
+            // 4. 准备本地目标目录（用于合并文件）: /file/月份
             String localTargetFolderName = appConfig.getProjectFolder() + Constants.FILE_FOLDER_FILE;
             java.io.File localTargetFolder = new java.io.File(localTargetFolderName + "/" + month);
             if (!localTargetFolder.exists()) {
@@ -520,32 +538,39 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
             }
 
             // 5. 合并文件到本地
+            //真实的文件名 userId+fileId+.后缀
             String realFileName = currentUserFolderName + fileSuffix;
+            // 文件路径： /file/月份/userId+fileId+.后缀
             localFilePath = localTargetFolder.getPath() + "/" + realFileName;
+
+            //临时分片文件都保存在fileFolder: /temp/userId+fileId
+            //合并后的文件路径localFilePath： /file/月份/userId+fileId+.后缀
+            //union是把fileFolder下的所有分片进行合并，合并为/file/月份/userId+fileId+.后缀
             union(fileFolder.getPath(), localFilePath, fileInfo.getFileName(), true);
 
             // 6. 上传合并后的文件到HDFS
-            hdfsFilePath = "/user_files/" + month + "/" + realFileName;
+            hdfsFilePath = appConfig.getHadoopNameSpace() + month + "/" + realFileName;
             hadoopTemplate.uploadFile(localFilePath, hdfsFilePath);
 
             // 7. 特殊文件处理（视频/图片）
             fileTypeEnum = FileTypeEnums.getFileTypeBySuffix(fileSuffix);
 
             if (FileTypeEnums.VIDEO == fileTypeEnum) {
-                // 视频处理逻辑
+                // 视频处理逻辑 localFilePath是： /file/月份/userId+fileId+.后缀
                 cutFile4Video(fileId, localFilePath);
 
                 // 生成封面并上传到HDFS
                 String coverLocalPath = localTargetFolder.getPath() + "/" + currentUserFolderName + Constants.IMAGE_PNG_SUFFIX;
                 ScaleFilter.createCover4Video(new java.io.File(localFilePath), Constants.LENGTH_150, new java.io.File(coverLocalPath));
 
-                String hdfsCoverPath = "/user_files/" + month + "/" + currentUserFolderName + Constants.IMAGE_PNG_SUFFIX;
+                String hdfsCoverPath = appConfig.getHadoopNameSpace() + month + "/" + currentUserFolderName + Constants.IMAGE_PNG_SUFFIX;
                 hadoopTemplate.uploadFile(coverLocalPath, hdfsCoverPath);
                 cover = month + "/" + currentUserFolderName + Constants.IMAGE_PNG_SUFFIX;
 
                 // 删除本地封面文件
                 new java.io.File(coverLocalPath).delete();
-            } else if (FileTypeEnums.IMAGE == fileTypeEnum) {
+            }
+            else if (FileTypeEnums.IMAGE == fileTypeEnum) {
                 // 图片处理逻辑
                 String coverLocalPath = localTargetFolder.getPath() + "/" + realFileName.replace(".", "_.");
                 Boolean created = ScaleFilter.createThumbnailWidthFFmpeg(
@@ -559,7 +584,7 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
                     FileUtils.copyFile(new java.io.File(localFilePath), new java.io.File(coverLocalPath));
                 }
 
-                String hdfsCoverPath = "/user_files/" + month + "/" + realFileName.replace(".", "_.");
+                String hdfsCoverPath = appConfig.getHadoopNameSpace() + month + "/" + realFileName.replace(".", "_.");
                 hadoopTemplate.uploadFile(coverLocalPath, hdfsCoverPath);
                 cover = month + "/" + realFileName.replace(".", "_.");
 
@@ -677,8 +702,10 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
         }
     }
 
+
+    //   videoFilePath是： /file/月份/userId+fileId+.后缀
     private void cutFile4Video(String fileId, String videoFilePath) {
-        //创建同名切片目录
+        //创建同名切片目录：/file/月份/userId+fileId
         java.io.File tsFolder = new java.io.File(videoFilePath.substring(0, videoFilePath.lastIndexOf(".")));
         if (!tsFolder.exists()) {
             tsFolder.mkdirs();
@@ -686,6 +713,7 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
         final String CMD_TRANSFER_2TS = "ffmpeg -y -i %s  -vcodec copy -acodec copy -vbsf h264_mp4toannexb %s";
         final String CMD_CUT_TS = "ffmpeg -i %s -c copy -map 0 -f segment -segment_list %s -segment_time 30 %s/%s_%%4d.ts";
 
+        //tsPath:/file/月份/userId+fileId.ts
         String tsPath = tsFolder + "/" + Constants.TS_NAME;
         //生成.ts
         String cmd = String.format(CMD_TRANSFER_2TS, videoFilePath, tsPath);
@@ -695,6 +723,19 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
         ProcessUtil.executeCommand(cmd, false);
         //删除index.ts
         new java.io.File(tsPath).delete();
+
+        String hdfsFilePath = appConfig.getHadoopNameSpace() + videoFilePath.substring(videoFilePath.lastIndexOf("file") + 5);
+        hdfsFilePath=hdfsFilePath.substring(0,hdfsFilePath.lastIndexOf("."));
+
+        try{
+            hadoopTemplate.uploadDirectory(videoFilePath.substring(0, videoFilePath.lastIndexOf(".")), hdfsFilePath);
+            new java.io.File(videoFilePath.substring(0, videoFilePath.lastIndexOf("."))).delete();
+        }catch(Exception e){
+            e.printStackTrace();
+        }finally {
+
+        }
+
     }
 
 
@@ -797,6 +838,114 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
         userSpaceDto.setUseSpace(useSpace);
         redisComponent.saveUserSpaceUse(userId, userSpaceDto);
     }
+
+
+
+
+    /**
+     * 获取包括今天在内往前30天每天的文件数量
+     * @return 文件数量列表
+     */
+    public List<Integer> getFileCountForLast30Days() {
+        // 获取当前日期
+        LocalDate today = LocalDate.now();
+        ArrayList<Integer> fileCountList = new ArrayList<>();
+        Map<LocalDate, Integer> fileCountMap = new HashMap<>();
+
+        // 查询数据库，获取过去30天内的文件创建时间
+        QueryWrapper<File> queryWrapper = new QueryWrapper<>();
+        queryWrapper.ge("create_time", today.minusDays(29).atStartOfDay());
+        queryWrapper.le("create_time", today.atTime(23, 59, 59));
+        List<File> fileList = fileMapper.selectList(queryWrapper);
+
+        // 统计每天的文件数量
+        for (File file : fileList) {
+            // 将 Date 转换为 LocalDateTime
+            LocalDateTime createTime = file.getCreateTime().toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime();
+            LocalDate date = createTime.toLocalDate();
+            fileCountMap.put(date, fileCountMap.getOrDefault(date, 0) + 1);
+        }
+
+        // 构造结果列表
+        for (int i = 0; i < 30; i++) {
+            LocalDate date = today.minusDays(i);
+            fileCountList.add(fileCountMap.getOrDefault(date, 0));
+        }
+        Collections.reverse(fileCountList);
+        return fileCountList;
+    }
+
+
+
+
+    @Override
+    public void saveShare(String shareRootFilePid, String shareFileIds, String myFolderId, String shareUserId, String cureentUserId){
+        //要保存的分享的文件的id的数组
+        String[] shareFileIdArray = shareFileIds.split(",");
+        //目标目录文件列表，指的是要保存到的目录下的所有文件
+        LambdaUpdateWrapper<File> wp = new LambdaUpdateWrapper<>();
+        wp.eq(File::getUserId, cureentUserId);
+        wp.eq(File::getFilePid,myFolderId);
+        List<File> currentFileList =list();
+        //得到<文件名，文件对象>的哈希表
+        Map<String, File> currentFileMap = currentFileList.stream().collect(Collectors.toMap(File::getFileName, Function.identity(), (file1, file2) -> file2));
+        //得到要保存的分享的文件的列表
+        wp.clear();
+        wp.eq(File::getUserId,shareUserId);
+        wp.in(File::getFileId, shareFileIdArray);
+        List<File> shareFileList=list(wp);
+        //重命名选择的文件
+        List<File> copyFileList = new ArrayList<>();
+        Date curDate = new Date();
+        for (File item : shareFileList) {
+            File haveFile = currentFileMap.get(item.getFileName());
+            if (haveFile != null) {
+                item.setFileName(FileUtil.rename(item.getFileName()));
+            }
+            findAllSubFile(copyFileList, item, shareUserId, cureentUserId, curDate, myFolderId);
+        }
+        saveBatch(copyFileList);
+
+        //更新空间
+        Long useSpace = getUseSpace(cureentUserId);
+//        Long useSpace = this.fileInfoMapper.selectUseSpace(cureentUserId);
+        LambdaQueryWrapper<User> userLambdaQueryWrapper = new LambdaQueryWrapper<>();
+        userLambdaQueryWrapper.eq(User::getUserId,cureentUserId);
+        Long totalSpace = userService.getOne(userLambdaQueryWrapper).getTotalSpace();
+        if (useSpace > totalSpace) {
+            throw new BusinessException(ResponseCodeEnum.CODE_904);
+        }
+        LambdaUpdateWrapper<User> updateWrapper = new LambdaUpdateWrapper<>();
+        updateWrapper.eq(User::getUserId,cureentUserId);
+        updateWrapper.set(User::getUseSpace, useSpace);
+        userService.update(updateWrapper);
+        //设置缓存
+        UserSpaceDto userSpaceDto = redisComponent.getUserSpaceUse(cureentUserId);
+        userSpaceDto.setUseSpace(useSpace);
+        redisComponent.saveUserSpaceUse(cureentUserId, userSpaceDto);
+
+    }
+
+    private void findAllSubFile(List<File> copyFileList, File fileInfo, String sourceUserId, String currentUserId, Date curDate, String newFilePid) {
+        String sourceFileId = fileInfo.getFileId();
+        fileInfo.setCreateTime(curDate);
+        fileInfo.setLastUpdateTime(curDate);
+        fileInfo.setFilePid(newFilePid);
+        fileInfo.setUserId(currentUserId);
+        String newFileId = StringUtil.getRandomString(10);
+        fileInfo.setFileId(newFileId);
+        copyFileList.add(fileInfo);
+        if (FileFolderTypeEnums.FOLDER.getType().equals(fileInfo.getFolderType())) {
+            LambdaQueryWrapper<File> wp = new LambdaQueryWrapper<>();
+            wp.eq(File::getFilePid, sourceFileId);
+            wp.eq(File::getUserId, sourceUserId);
+            List<File> sourceFileList = list(wp);
+            for (File item : sourceFileList) {
+                findAllSubFile(copyFileList, item, sourceUserId, currentUserId, curDate, newFileId);
+            }
+        }
+    }
+
 
 
 }

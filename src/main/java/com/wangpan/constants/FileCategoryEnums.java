@@ -25,6 +25,14 @@ public enum FileCategoryEnums {
         }
         return null;
     }
+    public static FileCategoryEnums getByCategory(Integer category) {
+        for (FileCategoryEnums item : FileCategoryEnums.values()) {
+            if (item.getCategory().equals(category)) {
+                return item;
+            }
+        }
+        return null;
+    }
 
     public Integer getCategory() {
         return category;

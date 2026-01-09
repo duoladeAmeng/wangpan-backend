@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapp
 import com.wangpan.constants.Constants;
 import com.wangpan.constants.FileDelFlagEnums;
 import com.wangpan.entity.dto.DownloadFileDto;
+import com.wangpan.entity.dto.SysSettingsDto;
 import com.wangpan.entity.dto.UserSpaceDto;
 import com.wangpan.entity.pojo.File;
 import com.wangpan.entity.pojo.User;
@@ -35,6 +36,31 @@ public class RedisComponent {
     private UserService userService;
 
 
+    /**
+     * 获取系统设置
+     *
+     * @return
+     */
+    public SysSettingsDto getSysSettingsDto() {
+        SysSettingsDto sysSettingsDto = (SysSettingsDto) redisUtils.get(Constants.REDIS_KEY_SYS_SETTING);
+        if (sysSettingsDto == null) {
+            sysSettingsDto = new SysSettingsDto();
+            redisUtils.set(Constants.REDIS_KEY_SYS_SETTING, sysSettingsDto);
+        }
+        return sysSettingsDto;
+    }
+
+    /**
+     * 保存设置
+     *
+     * @param sysSettingsDto
+     */
+    public void saveSysSettingsDto(SysSettingsDto sysSettingsDto) {
+        redisUtils.set(Constants.REDIS_KEY_SYS_SETTING, sysSettingsDto);
+    }
+
+
+
     public void saveDownloadCode(String code, DownloadFileDto downloadFileDto) {
         redisUtils.setex(Constants.REDIS_KEY_DOWNLOAD + code, downloadFileDto, Constants.REDIS_KEY_EXPIRES_FIVE_MIN);
     }
@@ -56,7 +82,7 @@ public class RedisComponent {
             spaceDto = new UserSpaceDto();
             long useSpace=fileService.getUseSpace(userId);
             spaceDto.setUseSpace(useSpace);
-            spaceDto.setTotalSpace(Constants.userInitUseSpace * Constants.MB);
+            spaceDto.setTotalSpace(getSysSettingsDto().getUserInitUseSpace()* Constants.MB);
             redisUtils.setex(Constants.REDIS_KEY_USER_SPACE_USE + userId, spaceDto, Constants.REDIS_KEY_EXPIRES_DAY);
         }
         return spaceDto;
@@ -82,7 +108,8 @@ public class RedisComponent {
         List<File> list = fileService.list(wp);
         Long useSpace = 0L;
         for (File file : list) {
-            useSpace+=file.getFileSize();
+            if(file!=null&&file.getFileSize()!=null)
+                useSpace+=file.getFileSize();
         }
         spaceDto.setUseSpace(useSpace);
         LambdaQueryWrapper<User> wp1 = new LambdaQueryWrapper<>();

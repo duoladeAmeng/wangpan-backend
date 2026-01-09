@@ -26,10 +26,10 @@ public class BusinessException extends RuntimeException {
     }
 
     public BusinessException(ResponseCodeEnum codeEnum) {
-        super(codeEnum.getMsg());
+        super(codeEnum.getInfo());
         this.codeEnum = codeEnum;
         this.code = codeEnum.getCode();
-        this.message = codeEnum.getMsg();
+        this.message = codeEnum.getInfo();
     }
 
     public BusinessException(Integer code, String message) {

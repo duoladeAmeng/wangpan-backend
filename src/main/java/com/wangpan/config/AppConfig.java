@@ -20,6 +20,8 @@ public class AppConfig {
     @Value("${project.folder:}")
     private String projectFolder;
 
+    @Value("${hadoop.namespace}")
+    private String hadoopNameSpace;
     /**
      * 发送人
      */

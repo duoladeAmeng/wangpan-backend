@@ -14,31 +14,20 @@ import org.springframework.stereotype.Service;
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements UserService{
 
     @Override
-    public boolean updateUserSpace(String userId, Long useSpace, Long totalSpace) {
-
+    public boolean updateUserSpace(String userId, Long fileSize) {
+        //fileSize:当前新添加的文件的大小
         LambdaQueryWrapper<User> wp = new LambdaQueryWrapper<>();
         wp.eq(User::getUserId, userId);
         User user = getOne(wp);
-        if(useSpace!=null&&totalSpace!=null&&useSpace>totalSpace){
+        Long useSpace = user.getUseSpace();//已经使用的空间大小
+        Long totalSpace = user.getTotalSpace();//总空间大小
+        if(fileSize+useSpace>totalSpace){
             return false;
         }
         LambdaUpdateWrapper<User> updateWrapper = new LambdaUpdateWrapper<>();
-
-        if (useSpace != null){
-            if(user.getTotalSpace()!=null&&useSpace> user.getTotalSpace()){
-                return false;
-            }
-            updateWrapper.set(User::getUseSpace, useSpace);
-        }
-
-        if (totalSpace != null) {
-            if(user.getUseSpace()!=null&&totalSpace<user.getUseSpace()){
-                return false;
-            }
-            updateWrapper.set(User::getTotalSpace, totalSpace);
-        }
+        updateWrapper.eq(User::getUserId, userId);
+        updateWrapper.set(User::getUseSpace, fileSize+useSpace);
         return update(updateWrapper);
-
     }
 }
 

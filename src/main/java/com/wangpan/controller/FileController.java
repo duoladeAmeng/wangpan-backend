@@ -14,14 +14,16 @@ import com.wangpan.entity.vo.PageResultVO;
 import com.wangpan.entity.vo.ResponseVO;
 import com.wangpan.exception.BusinessException;
 import com.wangpan.service.FileService;
-import com.wangpan.utils.FileUtil;
-import com.wangpan.utils.RedisComponent;
-import com.wangpan.utils.SessionUtil;
-import com.wangpan.utils.StringUtil;
+import com.wangpan.utils.*;
 import org.apache.commons.compress.compressors.FileNameUtil;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.hadoop.fs.FSDataInputStream;
+import org.apache.hadoop.fs.FileSystem;
+import org.apache.hadoop.fs.Path;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -47,9 +49,15 @@ public class FileController {
     @Resource
     RedisComponent redisComponent;
     @Resource
+    HadoopTemplate hadoopTemplate;
+    @Resource
     private AppConfig appConfig;
     @Resource
     private FileService fileService;
+
+    @Autowired
+    @Qualifier("fileSystem")
+    private FileSystem fileSystem;
 
     //获取目录信息
     @GlobalInterceptor
@@ -145,6 +153,18 @@ public class FileController {
         String userId = sessionUser.getUserId();
         String fileId = map.get("fileId");
         String fileName = map.get("fileName");
+        LambdaQueryWrapper<File> wp1 = new LambdaQueryWrapper<>();
+        wp1.eq(File::getUserId, userId);
+        wp1.eq(File::getFileId, fileId);
+        wp1.eq(File::getDelFlag, FileDelFlagEnums.USING.getFlag());
+        File targetFile = fileService.getOne(wp1);
+        //文件需要单独处理后缀名
+        if(targetFile.getFolderType().equals(FileFolderTypeEnums.FILE.getType())){
+            String fileName_old = targetFile.getFileName();
+            String[] split = fileName_old.split("\\.");
+            String fileSuffix=split[split.length-1];
+            fileName = fileName + "." + fileSuffix;
+        }
         LambdaUpdateWrapper<File> wp = new LambdaUpdateWrapper<>();
         wp.eq(File::getUserId, userId);
         wp.eq(File::getFileId, fileId);
@@ -195,14 +215,15 @@ public class FileController {
             return;
         }
         String imageSuffix = FileUtil.getFileSuffix(imageName);
-        String filePath = appConfig.getProjectFolder() + Constants.FILE_FOLDER_FILE + imageFolder + "/" + imageName;
-        System.out.println(filePath);
+//        String filePath = appConfig.getProjectFolder() + Constants.FILE_FOLDER_FILE + imageFolder + "/" + imageName;
+        String HdfsFilePath=appConfig.getHadoopNameSpace()+ imageFolder + "/" + imageName;
         System.out.println("*********************");
         imageSuffix = imageSuffix.replace(".", "");
         String contentType = "image/" + imageSuffix;
         response.setContentType(contentType);
         response.setHeader("Cache-Control", "max-age=2592000");
-        readFile(response, filePath);
+//        readFile(response, filePath);
+        readFileFromHdfs(response,HdfsFilePath);
     }
 
     private void readFile(HttpServletResponse response, String filePath) {
@@ -243,9 +264,61 @@ public class FileController {
             }
         }
     }
+    private void readFileFromHdfs(HttpServletResponse response, String HdfsFilePath) {
+        FSDataInputStream hdfsIn = null;
+        OutputStream out = null;
 
+        try {
+            // 1. 准备HDFS文件路径
+            Path path = new Path(HdfsFilePath);
 
-    @PostMapping("/createDownloadUrl")
+            // 2. 打开HDFS文件输入流
+            hdfsIn = fileSystem.open(path);
+
+            // 3. 准备HTTP响应输出流
+            out = response.getOutputStream();
+
+            // 4. 设置缓冲区大小（可根据实际情况调整）
+            byte[] buffer = new byte[1024 * 8]; // 8KB缓冲区
+            int bytesRead;
+
+            // 5. 流式传输数据
+            while ((bytesRead = hdfsIn.read(buffer)) != -1) {
+                out.write(buffer, 0, bytesRead);
+            }
+
+            // 6. 刷新输出流
+            out.flush();
+
+        } catch (Exception e) {
+            logger.error("从HDFS读取文件异常，路径: {}", HdfsFilePath, e);
+            try {
+                // 发生错误时设置500状态码
+                response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            } catch (Exception ex) {
+                logger.error("设置响应状态码失败", ex);
+            }
+        } finally {
+            // 7. 确保关闭所有流
+            if (out != null) {
+                try {
+                    out.close();
+                } catch (IOException e) {
+                    logger.error("关闭输出流异常", e);
+                }
+            }
+            if (hdfsIn != null) {
+                try {
+                    hdfsIn.close();
+                } catch (IOException e) {
+                    logger.error("关闭HDFS输入流异常", e);
+                }
+            }
+        }
+    }
+
+    //下载文件
+    @RequestMapping("/createDownloadUrl")
     public ResponseVO createDownloadUrl(HttpSession session, @RequestBody Map<String, String> map) {
         String fileId=map.get("fileId");
         String userId=SessionUtil.getSessionUser(session).getUserId();
@@ -268,13 +341,39 @@ public class FileController {
         return ResponseVO.success(code);
     }
 
+    //其实和上面的一样
+    @RequestMapping("/createDownloadUrl/{fileId}")
+    public ResponseVO createDownloadUrl(HttpSession session, @PathVariable("fileId") String fileId) {
+        String userId=SessionUtil.getSessionUser(session).getUserId();
+        LambdaQueryWrapper<File> wp = new LambdaQueryWrapper<>();
+        wp.eq(File::getUserId, userId);
+        wp.eq(File::getFileId, fileId);
+        File fileInfo = fileService.getOne(wp);
+        if (fileInfo == null) {
+            throw new BusinessException(ResponseCodeEnum.CODE_600);
+        }
+        if (FileFolderTypeEnums.FOLDER.getType().equals(fileInfo.getFolderType())) {
+            throw new BusinessException(ResponseCodeEnum.CODE_600);
+        }
+        String code = StringUtil.getRandomString(50);
+        DownloadFileDto downloadFileDto = new DownloadFileDto();
+        downloadFileDto.setDownloadCode(code);
+        downloadFileDto.setFilePath(fileInfo.getFilePath());
+        downloadFileDto.setFileName(fileInfo.getFileName());
+        redisComponent.saveDownloadCode(code, downloadFileDto);
+        return ResponseVO.success(code);
+    }
+
+
+
     @GetMapping("/download/{code}")
     public void download(HttpServletRequest request, HttpServletResponse response, @PathVariable String code) throws UnsupportedEncodingException {
         DownloadFileDto downloadFileDto = redisComponent.getDownloadCode(code);
         if (null == downloadFileDto) {
             return;
         }
-        String filePath = appConfig.getProjectFolder() + Constants.FILE_FOLDER_FILE + downloadFileDto.getFilePath();
+//        String filePath = appConfig.getProjectFolder() + Constants.FILE_FOLDER_FILE + downloadFileDto.getFilePath();
+        String filePath=appConfig.getHadoopNameSpace()+downloadFileDto.getFilePath();
         String fileName = downloadFileDto.getFileName();
         response.setContentType("application/x-msdownload; charset=UTF-8");
         if (request.getHeader("User-Agent").toLowerCase().indexOf("msie") > 0) {//IE浏览器
@@ -283,7 +382,7 @@ public class FileController {
             fileName = new String(fileName.getBytes("UTF-8"), "ISO8859-1");
         }
         response.setHeader("Content-Disposition", "attachment;filename=\"" + fileName + "\"");
-        readFile(response, filePath);
+        readFileFromHdfs(response, filePath);
     }
 
 
@@ -323,80 +422,91 @@ public class FileController {
     }
 
 
-    //预览时的
+
+   //预览视频文件
     @RequestMapping("/ts/getVideoInfo/{fileId}")
     public void getVideoInfo(HttpServletResponse response, HttpSession session, @PathVariable("fileId")  String fileId) {
         SessionWebUserDto webUserDto = SessionUtil.getSessionUser(session);
+
         getFile(response, fileId, webUserDto.getUserId());
     }
 
     @RequestMapping("/getFile/{fileId}")
     public void getFile(HttpServletResponse response, HttpSession session, @PathVariable("fileId")  String fileId) {
-        System.out.println("asra6sr");
         SessionWebUserDto webUserDto = SessionUtil.getSessionUser(session);
+        LambdaQueryWrapper<File> wp = new LambdaQueryWrapper<>();
+        wp.eq(File::getUserId, webUserDto.getUserId());
+        wp.eq(File::getFileId, fileId);
+        File fileInfo = fileService.getOne(wp);
+        String fileName = fileInfo.getFileName();
+        if (fileName.endsWith("pdf")) {
+            response.setContentType("application/pdf");
+        }
         getFile(response, fileId, webUserDto.getUserId());
     }
     private void getFile(HttpServletResponse response, String fileId, String userId) {
         String filePath = null;
-        System.out.println("dudgydaydga");
         if (fileId.endsWith(".ts")) {
-//            String[] tsAarray = fileId.split("_");
-//            String realFileId = tsAarray[0];
-//            //根据原文件的id查询出一个文件集合
-//            FileInfo fileInfo = fileInfoService.getFileInfoByFileIdAndUserId(realFileId, userId);
-//            if (fileInfo == null) {
-//                //分享的视频，ts路径记录的是原视频的id,这里通过id直接取出原视频
-//                FileInfoQuery fileInfoQuery = new FileInfoQuery();
-//                fileInfoQuery.setFileId(realFileId);
-//                List<FileInfo> fileInfoList = fileInfoService.findListByParam(fileInfoQuery);
-//                fileInfo = fileInfoList.get(0);
-//                if (fileInfo == null) {
-//                    return;
-//                }
-//
-//                //更具当前用户id和路径去查询当前用户是否有该文件，如果没有直接返回
-//                fileInfoQuery = new FileInfoQuery();
-//                fileInfoQuery.setFilePath(fileInfo.getFilePath());
-//                fileInfoQuery.setUserId(userId);
-//                Integer count = fileInfoService.findCountByParam(fileInfoQuery);
-//                if (count == 0) {
-//                    return;
-//                }
-//            }
-//            String fileName = fileInfo.getFilePath();
-//            fileName = FileUtil.getFileNameNoSuffix(fileName) + "/" + fileId;
+            String[] tsAarray = fileId.split("_");
+            String realFileId = tsAarray[0];
+            //根据原文件的id查询出一个文件集合
+            LambdaQueryWrapper<File> wp = new LambdaQueryWrapper<>();
+            wp.eq(File::getFileId, realFileId);
+            wp.eq(File::getUserId, userId);
+            File fileInfo = fileService.getOne(wp);
+            if (fileInfo == null) {
+                //分享的视频，ts路径记录的是原视频的id,这里通过id直接取出原视频
+                wp.clear();
+                wp.eq(File::getFileId, realFileId);
+                List<File> fileInfoList=fileService.list(wp);
+                fileInfo = fileInfoList.get(0);
+                if (fileInfo == null) {
+                    return;
+                }
+                //更具当前用户id和路径去查询当前用户是否有该文件，如果没有直接返回
+                wp.clear();
+                wp.eq(File::getFilePath, fileInfo.getFilePath());
+                wp.eq(File::getUserId, userId);
+                Long count=fileService.count(wp);
+                if (count == 0L) {
+                    return;
+                }
+            }
+            String fileName = fileInfo.getFilePath();
+            fileName = FileUtil.getFileNameNoSuffix(fileName) + "/" + fileId;
 //            filePath = appConfig.getProjectFolder() + Constants.FILE_FOLDER_FILE + fileName;
+            filePath=appConfig.getHadoopNameSpace()+fileName;
         }
         else {
-            System.out.println("12121212");
             LambdaQueryWrapper<File> wp = new LambdaQueryWrapper<>();
             wp.eq(File::getFileId, fileId);
             wp.eq(File::getUserId, userId);
             File fileInfo = fileService.getOne(wp);
             if (fileInfo == null) {
-                System.out.println("qqqqq");
                 return;
-
             }
+
             //视频文件读取.m3u8文件
             if (FileCategoryEnums.VIDEO.getCategory().equals(fileInfo.getFileCategory())) {
                 //重新设置文件路径
                 String fileNameNoSuffix = FileUtil.getFileNameNoSuffix(fileInfo.getFilePath());
-                filePath = appConfig.getProjectFolder() + Constants.FILE_FOLDER_FILE + fileNameNoSuffix + "/" + Constants.M3U8_NAME;
+//                filePath = appConfig.getProjectFolder() + Constants.FILE_FOLDER_FILE + fileNameNoSuffix + "/" + Constants.M3U8_NAME;
+                filePath = appConfig.getHadoopNameSpace() + fileNameNoSuffix+"/"+Constants.M3U8_NAME;
+                System.out.println(filePath);
+                System.out.println("~~~~~~~~~~~~~~~~~~~~~");
             }
             else {
-                filePath = appConfig.getProjectFolder() + Constants.FILE_FOLDER_FILE + fileInfo.getFilePath();
+//                filePath = appConfig.getProjectFolder() + Constants.FILE_FOLDER_FILE + fileInfo.getFilePath();
+                  filePath = appConfig.getHadoopNameSpace() + fileInfo.getFilePath();
             }
         }
-        System.out.println(filePath+"::::::");
-        java.io.File file = new java.io.File(filePath);
-        if (!file.exists()) {
-            System.out.println(filePath);
-            return;
-        }
-        readFile(response, filePath);
+
+
+        readFileFromHdfs(response, filePath);
 
     }
+
+
 
 
 }

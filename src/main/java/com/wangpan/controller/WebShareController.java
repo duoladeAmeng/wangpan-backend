@@ -24,8 +24,13 @@ import com.wangpan.service.FileShareService;
 import com.wangpan.service.UserService;
 import com.wangpan.utils.*;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.hadoop.fs.FSDataInputStream;
+import org.apache.hadoop.fs.FileSystem;
+import org.apache.hadoop.fs.Path;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
@@ -42,6 +47,8 @@ import java.util.*;
 @RequestMapping("/showShare")
 public class WebShareController {
 
+    private static final Logger logger = LoggerFactory.getLogger(FileController.class);
+
     @Resource
     private FileShareService fileShareService;
 
@@ -57,9 +64,11 @@ public class WebShareController {
     @Resource
     private AppConfig appConfig;
 
-    private static final Logger logger = LoggerFactory.getLogger(FileController.class);
 
 
+    @Autowired
+    @Qualifier("fileSystem")
+    private FileSystem fileSystem;
 
     /**
      * 获取分享登录信息
@@ -112,7 +121,7 @@ public class WebShareController {
         FileShare share = fileShareService.getOne(wp);
         System.out.println(shareId+"aasas");
         if (null == share || (share.getExpireTime() != null && new Date().after(share.getExpireTime()))) {
-            throw new BusinessException(ResponseCodeEnum.CODE_902.getMsg());
+            throw new BusinessException(ResponseCodeEnum.CODE_902.getInfo());
         }
         ShareInfoVO shareInfoVO = CopyUtil.copy(share, ShareInfoVO.class);
 
@@ -122,7 +131,7 @@ public class WebShareController {
         File file = fileService.getOne(wp1);
 
         if (file == null || !FileDelFlagEnums.USING.getFlag().equals(file.getDelFlag())) {
-            throw new BusinessException(ResponseCodeEnum.CODE_902.getMsg());
+            throw new BusinessException(ResponseCodeEnum.CODE_902.getInfo());
         }
         shareInfoVO.setFileName(file.getFileName());
         User userInfo = userService.getById(share.getUserId());
@@ -257,7 +266,9 @@ public class WebShareController {
         if (null == downloadFileDto) {
             return;
         }
-        String filePath = appConfig.getProjectFolder() + Constants.FILE_FOLDER_FILE + downloadFileDto.getFilePath();
+//        String filePath = appConfig.getProjectFolder() + Constants.FILE_FOLDER_FILE + downloadFileDto.getFilePath();
+        String filePath = appConfig.getHadoopNameSpace() + downloadFileDto.getFilePath();
+
         String fileName = downloadFileDto.getFileName();
         response.setContentType("application/x-msdownload; charset=UTF-8");
         if (request.getHeader("User-Agent").toLowerCase().indexOf("msie") > 0) {//IE浏览器
@@ -266,7 +277,8 @@ public class WebShareController {
             fileName = new String(fileName.getBytes("UTF-8"), "ISO8859-1");
         }
         response.setHeader("Content-Disposition", "attachment;filename=\"" + fileName + "\"");
-        readFile(response, filePath);
+//        readFile(response, filePath);
+        readFileFromHdfs(response, filePath);
     }
 
     private void readFile(HttpServletResponse response, String filePath) {
@@ -307,27 +319,74 @@ public class WebShareController {
             }
         }
     }
+    private void readFileFromHdfs(HttpServletResponse response, String HdfsFilePath) {
+        FSDataInputStream hdfsIn = null;
+        OutputStream out = null;
+
+        try {
+            // 1. 准备HDFS文件路径
+            Path path = new Path(HdfsFilePath);
+
+            // 2. 打开HDFS文件输入流
+            hdfsIn = fileSystem.open(path);
+
+            // 3. 准备HTTP响应输出流
+            out = response.getOutputStream();
+
+            // 4. 设置缓冲区大小（可根据实际情况调整）
+            byte[] buffer = new byte[1024 * 8]; // 8KB缓冲区
+            int bytesRead;
+
+            // 5. 流式传输数据
+            while ((bytesRead = hdfsIn.read(buffer)) != -1) {
+                out.write(buffer, 0, bytesRead);
+            }
+
+            // 6. 刷新输出流
+            out.flush();
+
+        } catch (Exception e) {
+            logger.error("从HDFS读取文件异常，路径: {}", HdfsFilePath, e);
+            try {
+                // 发生错误时设置500状态码
+                response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            } catch (Exception ex) {
+                logger.error("设置响应状态码失败", ex);
+            }
+        } finally {
+            // 7. 确保关闭所有流
+            if (out != null) {
+                try {
+                    out.close();
+                } catch (IOException e) {
+                    logger.error("关闭输出流异常", e);
+                }
+            }
+            if (hdfsIn != null) {
+                try {
+                    hdfsIn.close();
+                } catch (IOException e) {
+                    logger.error("关闭HDFS输入流异常", e);
+                }
+            }
+        }
+    }
+
     /**
-     * 保存分享
-     *
-     * @param session
-     * @param shareId
-     * @param shareFileIds
-     * @param myFolderId
-     * @return
+     * 保存分享到自己的网盘
      */
-//    @RequestMapping("/saveShare")
-//    @GlobalInterceptor(checkParams = true)
-//    public ResponseVO saveShare(HttpSession session,
-//                                @VerifyParam(required = true) String shareId,
-//                                @VerifyParam(required = true) String shareFileIds,
-//                                @VerifyParam(required = true) String myFolderId) {
-//        SessionShareDto shareSessionDto = checkShare(session, shareId);
-//        SessionWebUserDto webUserDto = SessionUtil.getSessionUser(session);
-//        if (shareSessionDto.getShareUserId().equals(webUserDto.getUserId())) {
-//            throw new BusinessException("自己分享的文件无法保存到自己的网盘");
-//        }
-//        fileInfoService.saveShare(shareSessionDto.getFileId(), shareFileIds, myFolderId, shareSessionDto.getShareUserId(), webUserDto.getUserId());
-//        return getSuccessResponseVO(null);
-//    }
+    @RequestMapping("/saveShare")
+    public ResponseVO saveShare(HttpSession session,@RequestBody HashMap<String,String> params) {
+        String shareId=params.get("shareId");//分享id
+        String shareFileIds=params.get("shareFileIds");//要保存文件的id
+        String myFolderId=params.get("myFolderId");//保存在指定目录的id
+        SessionShareDto shareSessionDto = checkShare(session, shareId);
+        SessionWebUserDto webUserDto = SessionUtil.getSessionUser(session);
+        if (shareSessionDto.getShareUserId().equals(webUserDto.getUserId())) {
+            throw new BusinessException("自己分享的文件无法保存到自己的网盘");
+        }
+        //
+        fileService.saveShare(shareSessionDto.getFileId(), shareFileIds, myFolderId, shareSessionDto.getShareUserId(), webUserDto.getUserId());
+        return  ResponseVO.success(null);
+    }
 }

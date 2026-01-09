@@ -6,5 +6,5 @@ import org.apache.ibatis.annotations.Param;
 
 public interface UserService extends IService<User> {
 
-    boolean updateUserSpace(String userId,  Long useSpace, Long totalSpace);
+    boolean updateUserSpace(String userId,  Long fileSpace);
 }
