@@ -6,6 +6,10 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 
 public interface FileShareMapper extends BaseMapper<FileShare> {
 
+
+
+
+
 }
 
 
